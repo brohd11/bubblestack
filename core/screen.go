@@ -110,3 +110,25 @@ type OverlayPositioner interface {
 	// corner composits at. boxW/boxH are the rendered box dimensions.
 	OverlayPos(boxW, boxH int) (x, y int)
 }
+
+// BoundedBatch is tea.Batch with at most limit of cmds running at once: each waits for a
+// slot before running, and its result is still delivered on its own. Use it to fan out
+// per-item IO (one git probe per repo) without starting every process together.
+func BoundedBatch(limit int, cmds ...tea.Cmd) tea.Cmd {
+	if limit < 1 {
+		limit = 1
+	}
+	sem := make(chan struct{}, limit)
+	wrapped := make([]tea.Cmd, 0, len(cmds))
+	for _, cmd := range cmds {
+		if cmd == nil {
+			continue
+		}
+		wrapped = append(wrapped, func() tea.Msg {
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			return cmd()
+		})
+	}
+	return tea.Batch(wrapped...)
+}

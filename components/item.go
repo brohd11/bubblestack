@@ -1,6 +1,8 @@
 package components
 
 import (
+	"image/color"
+
 	"github.com/brohd11/bubblestack/core"
 
 	"charm.land/bubbles/v2/list"
@@ -8,9 +10,11 @@ import (
 
 // Item is a self-dispatching list row: it carries its own Pick closure, run on enter by
 // a PickerScreen or tab root, so building the rows is the whole flow. A nil Pick is an
-// inert row; Keys handles per-row keys.
+// inert row; Keys handles per-row keys. Pending draws the title muted, even under the
+// cursor, for a row whose state is being re-read (see Refresh).
 type Item struct {
 	Name, Desc, Filter string
+	Pending            bool
 	Pick               func(*core.Shared) core.Action // sync control msg and/or async cmd
 	Keys               func(*core.Shared, string) (core.Action, bool)
 }
@@ -19,6 +23,7 @@ type Item struct {
 // is optional context rendered after Name in the muted theme color.
 type CompactItem struct {
 	Name, Suffix, Filter string
+	Pending              bool
 	Pick                 func(*core.Shared) core.Action
 	Keys                 func(*core.Shared, string) (core.Action, bool)
 }
@@ -32,6 +37,9 @@ func (i CompactItem) FilterValue() string {
 	return i.Name
 }
 
+func (i CompactItem) TitleColor() color.Color { return pendingColor(i.Pending) }
+func (i CompactItem) KeepColor() bool         { return i.Pending }
+
 func (i Item) Title() string       { return i.Name }
 func (i Item) Description() string { return i.Desc }
 func (i Item) FilterValue() string {
@@ -39,6 +47,17 @@ func (i Item) FilterValue() string {
 		return i.Filter
 	}
 	return i.Name
+}
+
+func (i Item) TitleColor() color.Color { return pendingColor(i.Pending) }
+func (i Item) KeepColor() bool         { return i.Pending }
+
+// pendingColor is a pending row's title color (core.ColorItem); nil leaves the row alone.
+func pendingColor(pending bool) color.Color {
+	if pending {
+		return core.MutedColor
+	}
+	return nil
 }
 
 // EnsurePlaceholder appends one inert row when items is empty.
