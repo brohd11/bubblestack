@@ -39,19 +39,19 @@ func TestActionsMenuStandardRows(t *testing.T) {
 	}
 }
 
-// TestActionsMenuDocsRow: the standard docs row appears after Theme only when the
+// TestActionsMenuDocsRow: the standard docs row appears first only when the
 // app has docs pages — an empty (or nil) page set means no row.
 func TestActionsMenuDocsRow(t *testing.T) {
 	s := NewActionsMenu(fakeHooks(SelfUpdateInfo{}, nil), "rescan things", func(*core.Shared) core.Action { return core.Action{} }, actionsTestPages)
 	items := actionsItems(s)
-	if len(items) != 4 || items[1].Name != "? Docs" {
-		t.Fatalf("with pages, rows should be Theme, Docs, Update, Refresh — got %+v", items)
+	if len(items) != 4 || items[0].Name != "? Docs" {
+		t.Fatalf("with pages, rows should be Docs, Theme, Update, Refresh — got %+v", items)
 	}
-	if want := "getting started, controls"; items[1].Desc != want {
-		t.Errorf("docs row desc = %q, want %q (derived from the page titles)", items[1].Desc, want)
+	if want := "getting started, controls"; items[0].Desc != want {
+		t.Errorf("docs row desc = %q, want %q (derived from the page titles)", items[0].Desc, want)
 	}
 	// The row pushes the docs index over the given pages.
-	if got := reflect.TypeOf(items[1].Pick(core.NewShared(nil)).Msg).String(); got != "core.pushMsg" {
+	if got := reflect.TypeOf(items[0].Pick(core.NewShared(nil)).Msg).String(); got != "core.pushMsg" {
 		t.Errorf("the docs row should push its index, got %s", got)
 	}
 
@@ -61,12 +61,30 @@ func TestActionsMenuDocsRow(t *testing.T) {
 	}
 }
 
-func TestActionsMenuExtraRowsAfterTheme(t *testing.T) {
-	extra := Item{Name: "✦ Custom", Desc: "app-specific"}
-	s := NewActionsMenu(fakeHooks(SelfUpdateInfo{}, nil), "rescan things", func(*core.Shared) core.Action { return core.Action{} }, nil, extra)
-	items := actionsItems(s)
-	if len(items) != 4 || items[1].Name != "✦ Custom" {
-		t.Fatalf("extra rows should slot in after Theme, got %+v", items)
+func TestActionsMenuExtraRowsBeforeTheme(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		docs []DocPage
+	}{
+		{name: "with docs", docs: actionsTestPages},
+		{name: "nil docs"},
+		{name: "empty docs", docs: []DocPage{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := NewActionsMenu(fakeHooks(SelfUpdateInfo{}, nil), "rescan things", func(*core.Shared) core.Action { return core.Action{} }, tc.docs,
+				Item{Name: "✦ First"}, Item{Name: "✦ Second"})
+			var names []string
+			for _, item := range actionsItems(s) {
+				names = append(names, item.Name)
+			}
+			want := []string{"✦ First", "✦ Second", "◑ Theme", "⟲ Update testapp", "⟳ Refresh"}
+			if len(tc.docs) > 0 {
+				want = append([]string{"? Docs"}, want...)
+			}
+			if !reflect.DeepEqual(names, want) {
+				t.Fatalf("rows = %v, want %v", names, want)
+			}
+		})
 	}
 }
 
