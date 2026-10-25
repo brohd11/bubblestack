@@ -110,11 +110,10 @@ func WithTitleFocused(title, body string, focused bool) string {
 
 // ---------- confirm/summary box ----------
 
-// confirmWidth is the inner width of the boxed confirm/input screens, sized to
-// the terminal with a sane floor.
+// ConfirmWidth is the width inside the borders of boxed confirm/input screens,
+// including padding, sized to the terminal with a sane floor.
 func (s *Shared) ConfirmWidth() int {
-	inner := max(s.width-10, 24)
-	return inner
+	return max(s.width-boxStyle.GetHorizontalMargins()-boxStyle.GetHorizontalBorderSize(), 24)
 }
 
 // box renders body inside the shared bordered confirm/summary box.

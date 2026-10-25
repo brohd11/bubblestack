@@ -61,8 +61,9 @@ func rebuildStyles() {
 	crumbCurStyle = lipgloss.NewStyle().Foreground(FocusedColor).Bold(true)
 
 	// No top margin: the gap above the box is owned by WithTitle so the body can
-	// hug the top when no title bar is rendered. Margin order is top,right,bottom,left.
-	boxStyle = lipgloss.NewStyle().Margin(0, 2, 1, 2).Padding(1, 2).Border(lipgloss.RoundedBorder())
+	// hug the top when no title bar is rendered. Keep bottom spacing inside the border
+	// so stacked panels meet it. Margin/padding order is top,right,bottom,left.
+	boxStyle = lipgloss.NewStyle().Margin(0, 2, 0, 2).Padding(1, 2, 2, 2).Border(lipgloss.RoundedBorder())
 	headerStyle = lipgloss.NewStyle().Padding(0, 1).Border(lipgloss.NormalBorder()).BorderForeground(BorderColor)
 	labelStyle = lipgloss.NewStyle().Foreground(MutedColor)
 

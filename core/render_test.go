@@ -1,6 +1,7 @@
 package core
 
 import (
+	"fmt"
 	"image/color"
 	"strings"
 	"testing"
@@ -55,12 +56,54 @@ func TestHeaderInnerWidthAndConfirmWidth(t *testing.T) {
 
 	sh := NewShared(nil)
 	sh.width = 100
-	if got := sh.ConfirmWidth(); got != 90 {
-		t.Errorf("ConfirmWidth(100) = %d, want 90", got)
+	if got := sh.ConfirmWidth(); got != 94 {
+		t.Errorf("ConfirmWidth(100) = %d, want 94", got)
 	}
 	sh.width = 5
 	if got := sh.ConfirmWidth(); got != 24 {
 		t.Errorf("ConfirmWidth floor = %d, want 24", got)
+	}
+}
+
+func TestBoxMargins(t *testing.T) {
+	sh := NewShared(nil)
+	for _, width := range []int{80, 81, 120, 30, 5} {
+		sh.width = width
+		for _, tc := range []struct {
+			name   string
+			render func(string) string
+		}{
+			{"plain", sh.Box},
+			{"focused", func(body string) string { return sh.BoxFocused(body, true) }},
+			{"unfocused", func(body string) string { return sh.BoxFocused(body, false) }},
+		} {
+			t.Run(fmt.Sprintf("width=%d/%s", width, tc.name), func(t *testing.T) {
+				body := strings.Repeat("x", sh.BoxInnerWidth())
+				rows := strings.Split(ansi.Strip(tc.render(body)), "\n")
+				// Moving the outside blank row inside preserves the total height.
+				if len(rows) != 6 {
+					t.Fatalf("box renders %d rows, want 6", len(rows))
+				}
+				wantWidth := max(width, 30) // existing 24-column minimum plus borders and margins
+				for i, row := range rows {
+					if got := lipgloss.Width(row); got != wantWidth {
+						t.Errorf("row %d width = %d, want %d", i, got, wantWidth)
+					}
+				}
+				if want := "  ╭" + strings.Repeat("─", wantWidth-6) + "╮  "; rows[0] != want {
+					t.Errorf("top border must have two-column side margins: %q", rows[0])
+				}
+				if want := "  ╰" + strings.Repeat("─", wantWidth-6) + "╯  "; rows[5] != want {
+					t.Errorf("bottom border must occupy the final row: %q", rows[5])
+				}
+				if want := "  │  " + body + "  │  "; rows[2] != want {
+					t.Errorf("budgeted content must fit on its original row: %q", rows[2])
+				}
+				if x, y := BoxOrigin(); x != 5 || y != 2 {
+					t.Errorf("content origin = (%d, %d), want (5, 2)", x, y)
+				}
+			})
+		}
 	}
 }
 
