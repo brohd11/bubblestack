@@ -1,6 +1,7 @@
 package components
 
 import (
+	"image/color"
 	"strings"
 	"testing"
 
@@ -8,6 +9,38 @@ import (
 
 	"charm.land/lipgloss/v2"
 )
+
+func TestScrollbarTrackColor(t *testing.T) {
+	b := Scrollbar{Total: 100, Height: 20, Offset: 40, Focused: true}
+	for _, tc := range []struct {
+		name    string
+		row     int
+		focused bool
+		track   color.Color
+		want    color.Color
+		glyph   string
+	}{
+		{"default track", 0, true, nil, core.MutedColor, "│"},
+		{"colored track", 0, true, lipgloss.Color("2"), lipgloss.Color("2"), "┃"},
+		{"muted marker", 0, true, core.MutedColor, core.MutedColor, "┃"},
+		{"default thumb", 8, true, nil, core.FocusedColor, "│"},
+		{"focused thumb wins", 8, true, lipgloss.Color("2"), core.FocusedColor, "│"},
+		{"unfocused thumb", 8, false, lipgloss.Color("2"), lipgloss.Color("2"), "┃"},
+		{"unfocused default", 8, false, nil, core.MutedColor, "│"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b.Focused = tc.focused
+			want := lipgloss.NewStyle().Foreground(tc.want).Render(tc.glyph)
+			got := b.CellWithTrackColor(tc.row, tc.track)
+			if got != want {
+				t.Fatalf("cell = %q, want %q", got, want)
+			}
+			if width := lipgloss.Width(got); width != 1 {
+				t.Fatalf("cell width = %d, want 1", width)
+			}
+		})
+	}
+}
 
 // TestScrollbarThumb: the thumb is the viewport's share of the content, at least one cell,
 // hugging the top unscrolled and the bottom fully scrolled.

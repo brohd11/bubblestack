@@ -1,6 +1,7 @@
 package components
 
 import (
+	"image/color"
 	"strings"
 
 	"github.com/brohd11/bubblestack/core"
@@ -49,11 +50,23 @@ func (b Scrollbar) Thumb() (top, size int) {
 
 // Cell renders track row row.
 func (b Scrollbar) Cell(row int) string {
-	color := core.MutedColor
-	if top, size := b.Thumb(); b.Focused && row >= top && row < top+size {
-		color = core.FocusedColor
+	return b.CellWithTrackColor(row, nil)
+}
+
+// CellWithTrackColor renders an overridden track cell with a heavy vertical stroke.
+// A nil track color uses the muted color and thin stroke. The focused thumb always
+// takes precedence, keeping its focus color and thin stroke.
+func (b Scrollbar) CellWithTrackColor(row int, track color.Color) string {
+	glyph := "┃"
+	if track == nil {
+		track = core.MutedColor
+		glyph = "│"
 	}
-	return lipgloss.NewStyle().Foreground(color).Render("│")
+	if top, size := b.Thumb(); b.Focused && row >= top && row < top+size {
+		track = core.FocusedColor
+		glyph = "│"
+	}
+	return lipgloss.NewStyle().Foreground(track).Render(glyph)
 }
 
 // Column renders the whole track, Height cells joined by newlines.
