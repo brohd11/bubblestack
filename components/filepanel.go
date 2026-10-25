@@ -18,8 +18,8 @@ import (
 
 // FilePanel lists one directory as a ModularScreen panel: enter or a click on a folder
 // walks into it, and enter on a file is the host's business. It is a navigator, not a
-// tree. It composes a ListPanel, so wheel, clicks, filtering, pagination, frame and
-// marquee match every other sidebar; SetCompact swaps between its two densities.
+// tree. It composes a ListPanel, so wheel, clicks, filtering, pagination or scrolling,
+// frame and marquee match every other sidebar; SetCompact swaps between its two densities.
 // Standalone defaults come from nil hooks; Border, Root and Include are the instancer's.
 type FilePanel struct {
 	opts  FilePanelOpts
@@ -77,9 +77,12 @@ type FilePanelOpts struct {
 	Compact    bool
 	DensityKey key.Binding
 
+	// Scroll swaps pagination for a scrolling view and scrollbar (see ListPanelOpts.Scroll).
+	Scroll bool
+
 	// UpKey walks to the parent directory; the zero value means backspace. It is claimed only
 	// while there is a parent, so at Root backspace still means "back" to the host.
-	// Left/right are left to the list's pagination.
+	// Left/right are left to the list's paging (a screen at a time when scrolling).
 	UpKey key.Binding
 
 	// Include decides what is listed, directories included; nil lists everything. It gets
@@ -166,6 +169,7 @@ func (p *FilePanel) build() *ListPanel {
 		Border:    p.opts.Border,
 		Frame:     p.opts.Frame,
 		Selection: p.opts.Selection,
+		Scroll:    p.opts.Scroll,
 	}
 	if p.compact {
 		return NewCompactListPanel(p.rows(), p.title(), opts).ListPanel
@@ -553,6 +557,13 @@ func (p *FilePanel) selectIndex(idx int) {
 }
 
 // ---------- density ----------
+
+// SetScroll switches between scrolling and pagination, kept across density rebuilds (see
+// ListPanel.SetScroll).
+func (p *FilePanel) SetScroll(on bool) {
+	p.opts.Scroll = on
+	p.panel.SetScroll(on)
+}
 
 // Compact reports the current row density.
 func (p *FilePanel) Compact() bool { return p.compact }

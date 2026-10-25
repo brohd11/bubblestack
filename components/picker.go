@@ -214,7 +214,7 @@ func (s *PickerScreen) update(sh *core.Shared, msg tea.Msg, root bool) core.Acti
 		return density()
 	}
 	// The live delegate's row height, or a compact list's clicks land three rows off.
-	return listDispatch(sh, &s.list, msg, sh.BodyY(), s.dens.ItemRows(), onSelect, onKey, nil)
+	return listDispatch(sh, &s.list, msg, pagedItemAt(&s.list, sh.BodyY(), s.dens.ItemRows()), onSelect, onKey, nil)
 }
 
 func (s *PickerScreen) View(*core.Shared) string     { return core.RenderList(s.list) }

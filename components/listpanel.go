@@ -48,6 +48,19 @@ type ListPanel struct {
 	ticking   bool
 	hold      int
 	lastSel   int
+
+	// Scroll mode (ListPanelOpts.Scroll, see listpanel_scroll.go): the panel draws the rows
+	// from top itself with delegate, bar in the last column while barShown. scrollIdx is the
+	// cursor the view last followed, so a cursor move scrolls it into view.
+	scroll    bool
+	top       int
+	scrollIdx int
+	bar       Scrollbar
+	barShown  bool
+	delegate  list.ItemDelegate // the installed delegate, kept because bubbles has no getter
+
+	// The paged header state startScroll turned off, for SetScroll(false) to restore.
+	pagedOwnFilter, pagedTitle, pagedFilter bool
 }
 
 var _ Panel = (*ListPanel)(nil)
@@ -77,6 +90,11 @@ type ListPanelOpts struct {
 	// the row is already selected. It is how a list tells a click from enter. handled=false
 	// (or a nil hook) falls back: left acts as enter, right does nothing.
 	OnPointer func(*core.Shared, list.Item, bool) (core.Action, bool)
+
+	// Scroll replaces pagination with a view that scrolls a row at a time and a scrollbar
+	// in the last column while the rows overflow. The wheel and the bar scroll the view and
+	// drag the cursor along at the edge, so the selection never leaves the screen.
+	Scroll bool
 }
 
 // NewListPanel builds a sidebar list with the shared select-list styling.
@@ -85,7 +103,7 @@ func NewListPanel(items []list.Item, title string, opts ListPanelOpts) *ListPane
 }
 
 // CompactListPanel is the single-line ListPanel variant. It preserves the panel's
-// selection, filtering, help, mouse, wrapping, border, and pagination behavior.
+// selection, filtering, help, mouse, wrapping, border, and pagination or scroll behavior.
 type CompactListPanel struct{ *ListPanel }
 
 var _ Panel = (*CompactListPanel)(nil)
@@ -135,6 +153,9 @@ func newListPanel(build func([]list.Item, string, ...key.Binding) list.Model, it
 		p.ownFilter = true
 		p.list.SetShowFilter(false)
 	}
+	if opts.Scroll {
+		p.startScroll()
+	}
 	return p
 }
 
@@ -170,12 +191,13 @@ func (p *ListPanel) startMarquee() {
 // the three-row one) wired to its selection options and the hidden flag View maintains.
 func (p *ListPanel) applyDelegate() {
 	if p.marqueeID != 0 {
-		p.list.SetDelegate(core.CompactDelegate{Offset: &p.marquee, Selection: p.selection, Hidden: &p.selHidden})
-		return
+		p.delegate = core.CompactDelegate{Offset: &p.marquee, Selection: p.selection, Hidden: &p.selHidden}
+	} else {
+		d := core.NewDelegate()
+		d.Selection, d.Hidden = p.selection, &p.selHidden
+		p.delegate = d
 	}
-	d := core.NewDelegate()
-	d.Selection, d.Hidden = p.selection, &p.selHidden
-	p.list.SetDelegate(d)
+	p.list.SetDelegate(p.delegate)
 }
 
 // marqueeOverflow reports the selected row's last useful offset, and false when it fits,
@@ -294,8 +316,12 @@ func (p *ListPanel) UpdatePanel(sh *core.Shared, msg tea.Msg) (core.Action, bool
 	if t, ok := msg.(marqueeTickMsg); ok {
 		return p.marqueeTicked(t), true
 	}
-	if _, ok := msg.(tea.MouseMsg); ok && !p.focused {
+	mm, isMouse := msg.(tea.MouseMsg)
+	if isMouse && !p.focused {
 		return core.Action{}, false
+	}
+	if isMouse && p.scrollMouse(mm) {
+		return p.marqueeArm(core.Action{}), true
 	}
 	if km, ok := msg.(tea.KeyPressMsg); ok {
 		if k := km.String(); core.MatchKey(k, core.Keys.Back) && !p.Capturing() {
@@ -338,11 +364,12 @@ func (p *ListPanel) UpdatePanel(sh *core.Shared, msg tea.Msg) (core.Action, bool
 	// Coordinates are already panel-local; subtract the panel's own chrome (frame row,
 	// live filter line) for the list-local math.
 	rows := p.filterRows()
-	act := p.marqueeArm(listDispatch(sh, &p.list, msg, p.chromeRows(), p.itemRows, onSelect, onKey, onPointer))
+	act := p.marqueeArm(listDispatch(sh, &p.list, msg, p.itemAt(), onSelect, onKey, onPointer))
 	// Re-size only when the filter line appeared or went, which changes the list's height.
 	if p.filterRows() != rows {
 		p.sizeList()
 	}
+	p.syncScroll()
 	return act, true
 }
 
@@ -409,6 +436,9 @@ func (p *ListPanel) filterRows() int {
 // RowY is the panel-relative row where visible item idx starts, frame edge and filter line
 // included: what an overlay anchored on a row must use.
 func (p *ListPanel) RowY(idx int) (int, bool) {
+	if p.scroll {
+		return p.scrollRowY(idx)
+	}
 	row, ok := listItemRow(&p.list, idx, p.itemRows)
 	if !ok {
 		return 0, false
@@ -416,17 +446,25 @@ func (p *ListPanel) RowY(idx int) (int, bool) {
 	return row + p.chromeRows(), true
 }
 
-// chromeRows is what sits above the list in the panel (frame rows, filter line). Click
-// math and RowY both use it.
+// chromeRows is what sits above the list in the panel (frame rows, scroll mode's title,
+// filter line). Click math and RowY both use it.
 func (p *ListPanel) chromeRows() int {
-	return p.filterRows() + p.insets().Top
+	return p.filterRows() + p.titleRows() + p.insets().Top
 }
 
 // View renders the list under its filter line, framed and focus-tinted when Border is set.
 func (p *ListPanel) View(focused bool) string {
 	p.selHidden = p.selection.HideUnfocused && !focused
-	body := p.list.View()
+	var body string
+	if p.scroll {
+		body = p.scrollView(focused)
+	} else {
+		body = p.list.View()
+	}
 	if line := p.filterLine(); line != "" {
+		body = line + "\n" + body
+	}
+	if line := p.titleLine(); line != "" {
 		body = line + "\n" + body
 	}
 	if p.frame != nil {
@@ -444,14 +482,19 @@ func (p *ListPanel) SetSize(width, height int) {
 }
 
 // sizeList sizes the list to the stored dims minus the panel's chrome. It runs again when
-// the filter line comes or goes, or the list's PerPage would clip the last row.
+// the filter line or the scrollbar comes or goes, or the list's PerPage would clip the
+// last row.
 func (p *ListPanel) sizeList() {
 	in := p.insets()
 	w, h := p.listWidth(), p.height-in.Top-in.Bottom
-	if h -= p.filterRows(); h < 1 {
+	if h -= p.filterRows() + p.titleRows(); h < 1 {
 		h = 1
 	}
+	if p.barShown {
+		w = max(w-1, 1)
+	}
 	FitList(&p.list, w, h)
+	p.syncScroll()
 }
 
 // innerWidth is the run between the frame's sides: the outer width minus the side insets.

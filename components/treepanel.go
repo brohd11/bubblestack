@@ -38,6 +38,8 @@ type TreePanelOpts struct {
 	Frame     FrameStyle // another frame look (see ListPanelOpts.Frame); implies Border
 	// Selection styles the selected row (see ListPanelOpts.Selection).
 	Selection core.SelectionOpts
+	// Scroll swaps pagination for a scrolling view and scrollbar (see ListPanelOpts.Scroll).
+	Scroll bool
 }
 
 // TreePanel is a compact, filterable tree panel. Filtering shows every node so collapsed
@@ -70,6 +72,7 @@ func NewTreePanel(nodes []TreeNode, title string, opts TreePanelOpts) *TreePanel
 		Border:    opts.Border,
 		Frame:     opts.Frame,
 		Selection: opts.Selection,
+		Scroll:    opts.Scroll,
 		Help: append([]key.Binding{
 			core.Hint("fold", core.Keys.Left, core.Keys.Right),
 		}, opts.Help...),
@@ -318,6 +321,12 @@ func (p *TreePanel) PanelHelp() []key.Binding     { return p.panel.PanelHelp() }
 func (p *TreePanel) Init(sh *core.Shared) tea.Cmd { return p.panel.Init(sh) }
 func (p *TreePanel) OnFocus() tea.Cmd             { return p.panel.OnFocus() }
 func (p *TreePanel) List() *list.Model            { return p.panel.List() }
+
+// SetScroll switches between scrolling and pagination (see ListPanel.SetScroll).
+func (p *TreePanel) SetScroll(on bool) {
+	p.opts.Scroll = on
+	p.panel.SetScroll(on)
+}
 
 // RowY returns the panel-relative row for a visible item, including frame and filter.
 func (p *TreePanel) RowY(idx int) (int, bool) { return p.panel.RowY(idx) }

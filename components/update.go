@@ -67,7 +67,7 @@ func RootUpdateRows(sh *core.Shared, l *list.Model, msg tea.Msg, itemRows int) c
 		}
 		return core.Action{}, false
 	}
-	return listDispatch(sh, l, msg, sh.BodyY(), itemRows, onSelect, onKey, nil)
+	return listDispatch(sh, l, msg, pagedItemAt(l, sh.BodyY(), itemRows), onSelect, onKey, nil)
 }
 
 func itemPick(item list.Item) func(*core.Shared) core.Action {
@@ -93,10 +93,10 @@ func itemKeys(item list.Item) func(*core.Shared, string) (core.Action, bool) {
 // listDispatch is the dispatch skeleton shared by list screens and panels, in order:
 // clicks (select the row, then onPointer or onSelect), wheel nav, keys to the list while
 // filtering, then Select, onKey and WrapNav, and anything left to the list itself.
-// mouseYOff converts absolute rows to the list view's (sh.BodyY() full-screen, 0 for a
-// panel with slot-relative coordinates). onPointer, when set, lets a click differ from
-// enter; handled=false falls back to the default for that button.
-func listDispatch(sh *core.Shared, l *list.Model, msg tea.Msg, mouseYOff, itemRows int,
+// itemAt maps a pointer row to a visible-item index (pagedItemAt for a paged list).
+// onPointer, when set, lets a click differ from enter; handled=false falls back to the
+// default for that button.
+func listDispatch(sh *core.Shared, l *list.Model, msg tea.Msg, itemAt func(y int) (int, bool),
 	onSelect func() core.Action, onKey func(k string) (core.Action, bool),
 	onPointer func(right bool) (core.Action, bool)) core.Action {
 	if mm, ok := msg.(tea.MouseMsg); ok {
@@ -104,7 +104,7 @@ func listDispatch(sh *core.Shared, l *list.Model, msg tea.Msg, mouseYOff, itemRo
 		if _, isClick := mm.(tea.MouseClickMsg); isClick {
 			switch m.Button {
 			case tea.MouseLeft:
-				if idx, ok := listItemAt(l, m.Y-mouseYOff, itemRows); ok {
+				if idx, ok := itemAt(m.Y); ok {
 					l.Select(idx)
 					if onPointer != nil {
 						if act, handled := onPointer(false); handled {
@@ -118,7 +118,7 @@ func listDispatch(sh *core.Shared, l *list.Model, msg tea.Msg, mouseYOff, itemRo
 				if onPointer == nil {
 					break
 				}
-				if idx, ok := listItemAt(l, m.Y-mouseYOff, itemRows); ok {
+				if idx, ok := itemAt(m.Y); ok {
 					l.Select(idx)
 					if act, handled := onPointer(true); handled {
 						return act
@@ -195,6 +195,13 @@ func listHeaderHeight(l *list.Model) int {
 		return 1
 	}
 	return lipgloss.Height(l.Styles.TitleBar.Render(view))
+}
+
+// pagedItemAt is listDispatch's itemAt for a paged list whose view starts mouseYOff rows
+// down: sh.BodyY() full-screen, the panel's chrome for a panel with slot-relative
+// coordinates.
+func pagedItemAt(l *list.Model, mouseYOff, itemRows int) func(int) (int, bool) {
+	return func(y int) (int, bool) { return listItemAt(l, y-mouseYOff, itemRows) }
 }
 
 // listItemAt maps a row within the list's rendered view to a visible-item index,
