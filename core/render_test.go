@@ -25,6 +25,26 @@ func TestTruncLeft(t *testing.T) {
 	}
 }
 
+func TestTruncLeftWideCharacters(t *testing.T) {
+	const path = "/日本/日本/日本"
+	for _, styled := range []bool{false, true} {
+		input := path
+		if styled {
+			input = Value(input)
+		}
+		for width := 4; width < ansi.StringWidth(path); width++ {
+			got := TruncLeft(input, width)
+			if measured := ansi.StringWidth(got); measured > width {
+				t.Errorf("styled=%t, width=%d: result occupies %d columns: %q", styled, width, measured, got)
+			}
+			plain := ansi.Strip(got)
+			if !strings.HasPrefix(plain, "…") || !strings.HasSuffix(path, strings.TrimPrefix(plain, "…")) {
+				t.Errorf("styled=%t, width=%d: result must retain a path suffix with an ellipsis: %q", styled, width, plain)
+			}
+		}
+	}
+}
+
 func TestHeaderInnerWidthAndConfirmWidth(t *testing.T) {
 	if got := HeaderInnerWidth(100); got != 96 {
 		t.Errorf("HeaderInnerWidth(100) = %d, want 96", got)

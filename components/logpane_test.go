@@ -17,7 +17,7 @@ import (
 const longPath = "xattr: [Errno 13] permission denied: " +
 	"'/Users/brohd/godot/Godot-Plugin-Dev-No-Sub/addons/syntax_plus/.git/objects/24/c2a606d5b73cc522d3fee8d3b8fe2f48866047'"
 
-// paneAt builds a sized pane holding lines. 80x24 gives innerWidth 74.
+// paneAt builds a sized pane holding lines. 80x24 gives innerWidth 76.
 func paneAt(lines ...string) *LogPane {
 	p := NewLogPane()
 	for _, l := range lines {
@@ -158,27 +158,28 @@ func TestHeightMatchesRenderedRows(t *testing.T) {
 	}
 }
 
-// TestLogPaneFrameRowsAlign guards lipgloss's box-width contract: the hand-drawn
-// top edge and every bordered row below it must put their right edge in the same
-// terminal column. Lipgloss v2 includes border cells in Style.Width, unlike v1.
-func TestLogPaneFrameRowsAlign(t *testing.T) {
+// The legend, body and bottom border must all reach the terminal's right edge,
+// including after resizing the same pane wider and back again.
+func TestLogPaneFillsTerminalWidth(t *testing.T) {
 	p := paneAt("one", "two", longPath)
 
-	for _, wrapped := range []bool{false, true} {
-		if p.Wrapped() != wrapped {
-			p.ToggleWrap()
-		}
-		for _, focused := range []bool{false, true} {
-			name := fmt.Sprintf("wrapped=%t/focused=%t", wrapped, focused)
-			t.Run(name, func(t *testing.T) {
-				rows := strings.Split(p.View(focused), "\n")
-				want := p.innerWidth() + 4 // text + horizontal padding + side borders
-				for i, row := range rows {
-					if got := lipgloss.Width(row); got != want {
-						t.Errorf("row %d width = %d, want %d", i, got, want)
+	for _, width := range []int{80, 81, 120, 80} {
+		p.SetSize(width, 24)
+		for _, wrapped := range []bool{false, true} {
+			if p.Wrapped() != wrapped {
+				p.ToggleWrap()
+			}
+			for _, focused := range []bool{false, true} {
+				name := fmt.Sprintf("width=%d/wrapped=%t/focused=%t", width, wrapped, focused)
+				t.Run(name, func(t *testing.T) {
+					rows := strings.Split(p.View(focused), "\n")
+					for i, row := range rows {
+						if got := lipgloss.Width(row); got != width {
+							t.Errorf("row %d width = %d, want terminal width %d", i, got, width)
+						}
 					}
-				}
-			})
+				})
+			}
 		}
 	}
 }

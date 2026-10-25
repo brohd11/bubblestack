@@ -83,9 +83,9 @@ func (p *LogPane) Update(msg tea.Msg) tea.Cmd {
 func (p *LogPane) GotoBottom() { p.vp.GotoBottom() }
 func (p *LogPane) GotoTop()    { p.vp.GotoTop() }
 
-// innerWidth is the text width inside the box (full width minus header-margin parity,
-// side borders, and the 1-col padding on each side).
-func (p *LogPane) innerWidth() int { return max(p.width-2-2-2, 10) }
+// innerWidth is the text width inside the box, excluding side borders and the
+// 1-col padding on each side.
+func (p *LogPane) innerWidth() int { return max(p.width-2-2, 10) }
 
 func (p *LogPane) contentHeight() int { return max(p.height/4, 3) }
 

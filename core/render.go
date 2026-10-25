@@ -23,7 +23,7 @@ const borderCells = 2
 // HeaderInnerWidth is the content width inside the persistent context box for a
 // terminal of the given width, so a Header closure can size/truncate values to fit.
 func HeaderInnerWidth(width int) int {
-	return max(width-4, 20) // minus border (2) and padding (2)
+	return max(width-borderCells-headerPadding, 20)
 }
 
 // headerPadding is headerStyle's horizontal padding, which lipgloss counts inside the
@@ -33,7 +33,7 @@ const headerPadding = 2
 // HeaderValueWidth is the room a Header body has for the value on a line beginning with
 // label. Pass the label itself so wide runes and styling are measured correctly.
 func HeaderValueWidth(width int, label string) int {
-	v := HeaderInnerWidth(width) - headerPadding - lipgloss.Width(label)
+	v := HeaderInnerWidth(width) - lipgloss.Width(label)
 	if v < 4 {
 		v = 4 // TruncLeft's own floor; below this nothing legible survives anyway
 	}
@@ -43,7 +43,7 @@ func HeaderValueWidth(width int, label string) int {
 // HeaderBox renders body inside the bordered context box sized to the terminal. A Header
 // closure builds body (Label + TruncLeft) and returns HeaderBox(sh.Width(), body).
 func HeaderBox(width int, body string) string {
-	return headerStyle.Width(HeaderInnerWidth(width) + borderCells).Render(body)
+	return headerStyle.Width(HeaderInnerWidth(width) + headerPadding + borderCells).Render(body)
 }
 
 // Label renders a context-box/field label in the muted label style.
@@ -59,7 +59,17 @@ func TruncLeft(s string, n int) string {
 	if w <= n {
 		return s
 	}
-	return ansi.TruncateLeft(s, w-(n-1), "…")
+	cut := w - (n - 1)
+	for {
+		out := ansi.TruncateLeft(s, cut, "…")
+		if overflow := ansi.StringWidth(out) - n; overflow > 0 {
+			// A cut inside a wide grapheme keeps the whole grapheme. Move the
+			// cut past it so the prefix and suffix still fit the budget.
+			cut += overflow
+			continue
+		}
+		return out
+	}
 }
 
 // ---------- breadcrumb / title bars ----------

@@ -1,9 +1,15 @@
 package core
 
-import "testing"
+import (
+	"fmt"
+	"strings"
+	"testing"
 
-// HeaderValueWidth replaced three hand-computed literals. These pin the arithmetic the
-// apps used to spell out: HeaderInnerWidth, minus headerStyle's padding, minus the label.
+	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
+)
+
+// HeaderInnerWidth already excludes the borders and padding; only the label remains.
 func TestHeaderValueWidth(t *testing.T) {
 	const width = 80
 	inner := HeaderInnerWidth(width) // 80 - 4 (border 2 + padding 2)
@@ -12,9 +18,9 @@ func TestHeaderValueWidth(t *testing.T) {
 		label string
 		want  int
 	}{
-		{"Root:  ", inner - 2 - 7},     // repoview's old "inner - 9"
-		{"Root:   ", inner - 2 - 8},    // golaunch's old "inner - 10"
-		{"Manifest: ", inner - 2 - 10}, // gdaddon's: it had subtracted only the label
+		{"Root:  ", inner - 7},
+		{"Root:   ", inner - 8},
+		{"Manifest: ", inner - 10},
 	}
 	for _, tt := range tests {
 		if got := HeaderValueWidth(width, tt.label); got != tt.want {
@@ -23,13 +29,33 @@ func TestHeaderValueWidth(t *testing.T) {
 	}
 }
 
-// gdaddon's literal omitted the padding, so its values were two columns wider than the
-// box could show. The shared helper is what makes that unrepeatable.
-func TestHeaderValueWidthAccountsForPadding(t *testing.T) {
-	const width = 80
-	labelOnly := HeaderInnerWidth(width) - len("Manifest: ")
-	if got := HeaderValueWidth(width, "Manifest: "); got != labelOnly-2 {
-		t.Errorf("HeaderValueWidth = %d; want %d (two narrower than label-only %d)", got, labelOnly-2, labelOnly)
+func TestHeaderBoxFillsTerminalWidth(t *testing.T) {
+	for _, width := range []int{80, 81, 120} {
+		for _, tc := range []struct {
+			name, label, value string
+		}{
+			{"short", "Root:  ", "/tmp"},
+			{"long path", "Manifest: ", strings.Repeat("/long/path", 30)},
+			{"styled wide label", Label("日本: "), strings.Repeat("/long/path", 30)},
+			{"wide value", Label("Root:  "), strings.Repeat("/日本", 60)},
+		} {
+			t.Run(fmt.Sprintf("width=%d/%s", width, tc.name), func(t *testing.T) {
+				value := TruncLeft(tc.value, HeaderValueWidth(width, tc.label))
+				body := tc.label + Value(value) + "\n" + Label("Status: ") + "ready"
+				rows := strings.Split(HeaderBox(width, body), "\n")
+				if len(rows) != 4 {
+					t.Fatalf("header renders %d rows, want 4 (two body rows and borders)", len(rows))
+				}
+				for i, row := range rows {
+					if got := lipgloss.Width(row); got != width {
+						t.Errorf("row %d width = %d, want terminal width %d", i, got, width)
+					}
+				}
+				if !strings.Contains(ansi.Strip(rows[1]), ansi.Strip(tc.label)+value) {
+					t.Errorf("header did not preserve the budgeted label and value: %q", rows[1])
+				}
+			})
+		}
 	}
 }
 
