@@ -219,9 +219,9 @@ func (r *Router) mouse(mm tea.MouseMsg) (Action, bool) {
 	return Async(ch.Output.Update(mm)), true
 }
 
-// headerClick fires HeaderPane.OnClick for a left click in the header box, with cell
-// coordinates (y is also the header-local row). False when the header is masked, hidden or
-// has no handler.
+// headerClick fires HeaderPane.OnClick for a left click in the header box at the tab
+// root. At greater depths the click is consumed without invoking the handler. False
+// when the header is masked, hidden or has no handler.
 func (r *Router) headerClick(x, y int) (Action, bool) {
 	if r.currentMask().Header {
 		return Action{}, false
@@ -232,6 +232,9 @@ func (r *Router) headerClick(x, y int) (Action, bool) {
 	}
 	if y < 0 || y >= vheight(ch.Header.view(r.sh)) {
 		return Action{}, false
+	}
+	if len(r.stack) > 1 {
+		return Action{}, true
 	}
 	return ch.Header.OnClick(r.sh, x, y), true
 }

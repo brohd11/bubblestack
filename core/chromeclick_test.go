@@ -119,6 +119,50 @@ func TestHeaderClickFires(t *testing.T) {
 	}
 }
 
+func TestHeaderClickOnlyAtTabRoot(t *testing.T) {
+	var calls int
+	sh := NewShared(nil)
+	sh.Chrome = &Chrome{Header: NewHeaderPane(func(*Shared) string { return "hdr" })}
+	sh.Chrome.Header.OnClick = func(*Shared, int, int) Action {
+		calls++
+		return Push(&wheelScreen{})
+	}
+	tm := sized(NewRouter(sh, []TabEntry{
+		{Title: "One", New: func(*Shared) Screen { return &wheelScreen{} }},
+		{Title: "Two", New: func(*Shared) Screen { return &wheelScreen{} }},
+	}))
+
+	for _, title := range []string{"One", "Two"} {
+		tm = pump(tm, ShowTab(title))
+		before := calls
+		tm = pump(tm, clickAt(3, 0))
+		if calls != before+1 || stackLen(tm) != 2 {
+			t.Fatalf("%s: a root click should invoke the handler and push once", title)
+		}
+		for depth := 2; depth <= 3; depth++ {
+			if depth == 3 {
+				tm = pump(tm, Push(&wheelScreen{}))
+			}
+			top := tm.(Router).Top().(*wheelScreen)
+			seen := len(top.seen)
+			for range 3 {
+				tm = pump(tm, clickAt(3, 0))
+			}
+			if calls != before+1 || stackLen(tm) != depth || tm.(Router).Top() != top {
+				t.Fatalf("%s: header clicks at depth %d should leave navigation unchanged", title, depth)
+			}
+			if len(top.seen) != seen {
+				t.Fatalf("%s: ignored header clicks must not reach the body", title)
+			}
+		}
+		tm = pump(tm, Pop(2))
+		tm = pump(tm, clickAt(3, 0))
+		if calls != before+2 || stackLen(tm) != 2 {
+			t.Fatalf("%s: header navigation should work again after returning to the root", title)
+		}
+	}
+}
+
 // TestHeaderClickGates: a hidden header, a masked header, and a header without an
 // OnClick all let the click fall through.
 func TestHeaderClickGates(t *testing.T) {

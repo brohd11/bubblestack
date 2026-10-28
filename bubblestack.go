@@ -31,8 +31,9 @@ var FullscreenMask = core.FullscreenMask
 type Config struct {
 	App    any                       // consumer context, recovered via core.App[T]
 	Header func(*core.Shared) string // persistent context box (nil ⇒ none)
-	// HeaderClick fires on a left click in the header box, with cell coordinates (y is also
-	// the header-local row). nil lets clicks fall through.
+	// HeaderClick fires on a left click in the header box at the tab root, with cell
+	// coordinates (y is also the header-local row). At greater depths clicks are consumed
+	// without invoking it. nil lets clicks fall through.
 	HeaderClick func(sh *core.Shared, x, y int) core.Action
 	Output      core.Output     // below-body pane (nil ⇒ none)
 	Status      core.Status     // transient status line (nil ⇒ none)

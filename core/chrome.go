@@ -34,8 +34,9 @@ func (v *visibility) Hidden() bool { return v.hidden }
 // HeaderPane wraps a consumer's header renderer with a runtime hidden flag.
 type HeaderPane struct {
 	Render func(*Shared) string
-	// OnClick fires on a left click in the header box, in terminal cells (the header is
-	// topmost, so y is also the header-local row). Nil ⇒ clicks fall through.
+	// OnClick fires on a left click in the header box at the tab root, in terminal cells
+	// (the header is topmost, so y is also the header-local row). At greater depths clicks
+	// are consumed without invoking it. Nil ⇒ clicks fall through.
 	OnClick func(sh *Shared, x, y int) Action
 	visibility
 }
