@@ -10,8 +10,8 @@ import (
 // chromeCache memoizes the top chrome (header, tab strip, breadcrumb) for one message:
 // it was rendered three times per keystroke and dominated the router's cost. resize()
 // resets it after the message's Actions apply, so View reuses exactly the strings the
-// body was sized from. Only the top chrome is cached; the status line and output pane are
-// cheap and stay live. Two slots cover the top screen's mask and an overlay base's; a
+// body was sized from. Only the top chrome is cached; the gap row (status line) and output
+// pane are cheap and stay live. Two slots cover the top screen's mask and an overlay base's; a
 // third renders uncached.
 type chromeCache struct {
 	valid bool
@@ -188,25 +188,32 @@ func (r Router) renderTopChrome(mask ChromeMask) string {
 	return lipgloss.JoinVertical(lipgloss.Left, parts...)
 }
 
-// belowChrome is the status line and output pane between the body and the help bar, each
-// gated by mask. The router draws it around every screen, so it persists across tabs and
-// pushes.
+// gapRow is the status row between the body and the output pane: the status line while one
+// is shown, else a blank separator whenever there is a help bar. The row is there whether
+// or not a message is up, so a status fills it instead of pushing the body up. With neither
+// help nor status it is "" and takes no space; mask.Status drops the whole row, for a
+// screen that draws its own status.
+func (r Router) gapRow(s Screen, mask ChromeMask) string {
+	if mask.Status {
+		return ""
+	}
+	if ch := r.sh.Chrome; ch != nil && ch.Status != nil && ch.Status.Shown() {
+		return ch.Status.View()
+	}
+	if r.helpViewFor(s, mask) != "" {
+		return " "
+	}
+	return ""
+}
+
+// belowChrome is the output pane between the gap row and the help bar, gated by mask. The
+// router draws it around every screen, so it persists across tabs and pushes.
 func (r Router) belowChrome(mask ChromeMask) string {
 	ch := r.sh.Chrome
-	if ch == nil {
+	if ch == nil || mask.Output || !r.outputVisible() {
 		return ""
 	}
-	var parts []string
-	if !mask.Status && ch.Status != nil && ch.Status.Shown() {
-		parts = append(parts, ch.Status.View())
-	}
-	if !mask.Output && r.outputVisible() {
-		parts = append(parts, ch.Output.View(ch.outputFocused))
-	}
-	if len(parts) == 0 {
-		return ""
-	}
-	return lipgloss.JoinVertical(lipgloss.Left, parts...)
+	return ch.Output.View(ch.outputFocused)
 }
 
 // vheight is lipgloss.Height but reports 0 for an empty string (lipgloss.Height("")
@@ -219,10 +226,11 @@ func vheight(s string) int {
 }
 
 // bodyHeightFor is the rows available to screen s's body: the space between the top
-// chrome and the help bar, minus the status/output chrome below the body.
+// chrome and the help bar, minus the gap row and output pane below the body.
 func (r Router) bodyHeightFor(s Screen) int {
 	mask := r.maskOf(s)
-	h := max(r.sh.height-vheight(r.topChrome(mask))-vheight(r.belowChrome(mask))-r.helpHeightFor(s, mask), 1)
+	below := vheight(r.gapRow(s, mask)) + vheight(r.belowChrome(mask))
+	h := max(r.sh.height-vheight(r.topChrome(mask))-below-r.helpHeightFor(s, mask), 1)
 	return h
 }
 
@@ -261,11 +269,12 @@ func (r Router) frame(s Screen) string {
 	mask := r.maskOf(s)
 	chrome := r.topChrome(mask)
 	body := s.View(sh)
+	gap := r.gapRow(s, mask)
 	below := r.belowChrome(mask)
 	help := r.helpViewFor(s, mask)
-	// Pad the body so the status, output and help sit at the bottom, and clamp an overflowing
-	// body so the terminal never drops rows from the top.
-	avail := sh.height - vheight(chrome) - vheight(below) - vheight(help)
+	// Pad the body so the gap row, output and help sit at the bottom, and clamp an
+	// overflowing body so the terminal never drops rows from the top.
+	avail := sh.height - vheight(chrome) - vheight(gap) - vheight(below) - vheight(help)
 	if pad := avail - lipgloss.Height(body); pad > 0 {
 		body = lipgloss.JoinVertical(lipgloss.Left, body, Blanks(pad))
 	} else if pad < 0 {
@@ -276,6 +285,9 @@ func (r Router) frame(s Screen) string {
 		parts = append(parts, chrome)
 	}
 	parts = append(parts, body)
+	if gap != "" {
+		parts = append(parts, gap)
+	}
 	if below != "" {
 		parts = append(parts, below)
 	}

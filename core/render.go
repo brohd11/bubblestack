@@ -149,7 +149,7 @@ func BoxOrigin() (x, y int) {
 // helpView renders a list's own help bar on its own, so it can be placed below
 // the status and output panes.
 func HelpView(l list.Model) string {
-	return l.Styles.HelpStyle.Render(l.Help.View(l))
+	return listStyles.HelpStyle.Render(l.Help.View(l))
 }
 
 // NewSelectList builds a list styled like the others (no status bar, help drawn
@@ -576,7 +576,7 @@ func ShortHelp(l list.Model, mode HelpMode) string {
 			actions = excludeKeys(l.AdditionalFullHelpKeys(), chrome)
 		}
 		cols := [][]key.Binding{nav, actions, filter, chrome}
-		return l.Styles.HelpStyle.Render(l.Help.FullHelpView(cols))
+		return listStyles.HelpStyle.Render(l.Help.FullHelpView(cols))
 	}
 	short := []key.Binding{
 		// One entry for the arrows: "move" on a list, "scroll" on a viewport.
@@ -590,7 +590,7 @@ func ShortHelp(l list.Model, mode HelpMode) string {
 		short = append(short, Hint("back", Keys.Back))
 	}
 	short = append(short, l.KeyMap.ShowFullHelp)
-	return l.Styles.HelpStyle.Render(l.Help.ShortHelpView(short))
+	return listStyles.HelpStyle.Render(l.Help.ShortHelpView(short))
 }
 
 // excludeKeys drops the binds whose keycodes overlap any in exclude.

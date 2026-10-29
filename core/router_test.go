@@ -525,6 +525,9 @@ func TestChromeMaskSuppressesChrome(t *testing.T) {
 	if got := r.belowChrome(r.currentMask()); got != "" {
 		t.Fatalf("FullscreenMask should suppress the below chrome, got %q", got)
 	}
+	if got := r.gapRow(r.Top(), r.currentMask()); got != "" {
+		t.Fatalf("FullscreenMask should suppress the status row, got %q", got)
+	}
 	if got := r.topChrome(r.currentMask()); got != "" {
 		t.Fatalf("FullscreenMask should suppress the top chrome, got %q", got)
 	}
@@ -533,6 +536,52 @@ func TestChromeMaskSuppressesChrome(t *testing.T) {
 	r = tm.(Router)
 	if r.belowChrome(r.currentMask()) == "" {
 		t.Fatal("popping back to the unmasked screen should restore the chrome")
+	}
+}
+
+// helpScreen is a stubScreen with a real help bar, so the router reserves the gap row.
+type helpScreen struct{ stubScreen }
+
+func (helpScreen) HelpView(sh *Shared) string {
+	return sh.BindingHelp([]key.Binding{Hint("back", Keys.Back)})
+}
+
+// TestStatusFillsGapRow checks the status line takes the blank row above the output pane
+// instead of adding one: the body height is the same with and without a message, and the
+// frame reads body > gap (status) > output > help.
+func TestStatusFillsGapRow(t *testing.T) {
+	tm := sized(newCoreTestRouter())
+	tm = pump(tm, Push(helpScreen{}))
+	r := tm.(Router)
+	for _, outputShown := range []bool{false, true} {
+		r.sh.Chrome.Output.(*fakeOutput).shown = outputShown
+		r.sh.Chrome.Status.Clear()
+		without := r.bodyHeightFor(r.Top())
+		r.sh.Chrome.Status.Set("working")
+		if with := r.bodyHeightFor(r.Top()); with != without {
+			t.Fatalf("output=%v: status changed body height %d -> %d", outputShown, without, with)
+		}
+	}
+
+	lines := strings.Split(r.frame(r.Top()), "\n")
+	if len(lines) != r.sh.height {
+		t.Fatalf("frame is %d rows, want %d", len(lines), r.sh.height)
+	}
+	n := len(lines)
+	if !strings.Contains(lines[n-1], "back") {
+		t.Fatalf("last row should be the help bar, got %q", lines[n-1])
+	}
+	if !strings.Contains(lines[n-2], "OUT") {
+		t.Fatalf("output should sit directly above the help, got %q", lines[n-2])
+	}
+	if !strings.Contains(lines[n-3], "working") {
+		t.Fatalf("status should sit directly above the output, got %q", lines[n-3])
+	}
+
+	r.sh.Chrome.Status.Clear()
+	lines = strings.Split(r.frame(r.Top()), "\n")
+	if got := strings.TrimSpace(lines[n-3]); got != "" {
+		t.Fatalf("gap row should be blank with no status, got %q", got)
 	}
 }
 

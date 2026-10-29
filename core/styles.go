@@ -71,7 +71,21 @@ func rebuildStyles() {
 	// text readable.
 	listStyles = list.DefaultStyles(isDark)
 	listStyles.Title = listStyles.Title.Background(FocusedColor).Foreground(OnFocusedColor)
+	// No top padding: the router's gap row above the output pane owns that space and
+	// hosts the status line (see Router.gapRow), so a status never shifts the body.
+	listStyles.HelpStyle = listStyles.HelpStyle.PaddingTop(0)
+
+	if statusBadge {
+		// Same accent background and padding as the title bars; the margin lines it up
+		// with them and the help text.
+		statusStyle = lipgloss.NewStyle().MarginLeft(2).Padding(0, 1).Bold(true).
+			Background(FocusedColor).Foreground(OnFocusedColor)
+	}
 }
+
+// statusBadge is a test toggle for the status line's look: true draws it on the accent
+// background like the title bars, false as plain bold accent text.
+const statusBadge = true
 
 // MutedStyle is the themed muted-foreground style (labels, hints, secondary text).
 func MutedStyle() lipgloss.Style { return labelStyle }

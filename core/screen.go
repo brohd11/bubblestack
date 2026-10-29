@@ -69,7 +69,7 @@ type ChromeMask struct {
 	Header     bool
 	TabStrip   bool
 	Breadcrumb bool
-	Status     bool
+	Status     bool // the whole status row, including its blank separator above the output
 	Output     bool
 	Help       bool
 }
