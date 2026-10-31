@@ -50,6 +50,7 @@ var namedKeyCodes = map[string]rune{
 	"backspace": tea.KeyBackspace, "delete": tea.KeyDelete, "space": tea.KeySpace,
 	"up": tea.KeyUp, "down": tea.KeyDown, "left": tea.KeyLeft, "right": tea.KeyRight,
 	"home": tea.KeyHome, "end": tea.KeyEnd, "pgup": tea.KeyPgUp, "pgdown": tea.KeyPgDown,
+	"f3": tea.KeyF3,
 }
 
 // Press builds a click, or a wheel message for a wheel button, at one cell.
