@@ -12,14 +12,14 @@ import (
 
 // RunFunc runs a streaming background task: report sends progress lines to the log, and
 // the terminating core.TaskEvent (Done: true) goes on done. ctx is cancelled on abort
-// (esc); cancellable work should honor it.
+// (esc) and screen removal; cancellable work should honor it.
 type RunFunc func(ctx context.Context, sh *core.Shared, report func(string, ...any), done chan<- core.TaskEvent)
 
 // TaskScreen runs a streaming task and shows its log. The caller supplies run, onDone,
 // and, for tasks that stay on the log, a doneLabel and onDismiss. While running, esc
 // aborts: the context is cancelled and the screen stays on the log showing "aborted"
-// until dismissed. A stack reset can drop a running TaskScreen without cancelling it;
-// startTask is built so the worker can never block on that.
+// until dismissed. Removing the screen mid-run aborts it too: the context is cancelled,
+// "aborted: <label>" is logged and late results are discarded.
 type TaskScreen struct {
 	label, doneLabel string
 	Crumb            string
@@ -30,13 +30,15 @@ type TaskScreen struct {
 	onDone           func(*core.Shared, core.TaskEvent) core.Action
 	onDismiss        func(*core.Shared) core.Action
 	done             bool
-	cancel           context.CancelFunc
+	activeRun        *screenRun
 	aborting         bool
 	events           chan core.TaskEvent // the task's own event stream, created in Init
+	sh               *core.Shared        // captured at Init, for Dispose's abort line
 }
 
 var _ core.Crumber = (*TaskScreen)(nil)
 var _ core.DirLocator = (*TaskScreen)(nil)
+var _ core.DisposableScreen = (*TaskScreen)(nil)
 
 // CrumbLabel contributes the task's label as its breadcrumb segment.
 func (s *TaskScreen) CrumbLabel(short bool) string {
@@ -61,28 +63,47 @@ func NewStayTask(label, doneLabel string, run RunFunc,
 }
 
 func (s *TaskScreen) Init(sh *core.Shared) tea.Cmd {
-	ctx, cancel := context.WithCancel(context.Background())
-	s.cancel = cancel
+	s.activeRun.dispose()
+	s.sh = sh
+	s.activeRun = newScreenRun()
+	s.done, s.aborting = false, false
 	// Buffered, so a burst of report lines (or a screen dropped by a router reset,
 	// which stops draining) can't block the worker; see startTask.
 	s.events = make(chan core.TaskEvent, 16)
-	return startTask(ctx, sh, s.events, s.run)
+	return startTask(s.activeRun, sh, s.events, s.run)
+}
+
+// Dispose cancels this run and releases any outstanding wait for its events. A run
+// still in progress logs that it was aborted, since nothing else will.
+func (s *TaskScreen) Dispose() {
+	if s.activeRun.live() && !s.done {
+		s.sh.Log("aborted: " + s.label)
+	}
+	s.activeRun.dispose()
 }
 
 func (s *TaskScreen) Update(sh *core.Shared, msg tea.Msg) (core.Screen, core.Action) {
 	switch msg := msg.(type) {
-	case core.TaskEvent:
-		if !msg.Done {
-			sh.Log(msg.Line)
-			return s, core.Async(waitForEvent(s.events))
+	case screenResult:
+		if msg.run != s.activeRun || !s.activeRun.live() || s.done {
+			return s, core.Action{}
+		}
+		ev, ok := msg.msg.(core.TaskEvent)
+		if !ok {
+			return s, core.Action{}
+		}
+		if !ev.Done {
+			sh.Log(ev.Line)
+			return s, core.Async(waitForEvent(s.activeRun, s.events))
 		}
 		s.done = true
+		s.activeRun.cancel()
 		if s.aborting {
 			// The run unwound after an abort: stay on the log instead of running onDone's success
 			// navigation.
 			return s, core.SetStatusAndLog("aborted")
 		}
-		act := s.onDone(sh, msg)
+		act := s.onDone(sh, ev)
 		// A non-stay task navigates away via act. A stay-task stays until dismissed, but act (a
 		// non-navigational broadcast, say) is still applied.
 		return s, act
@@ -93,8 +114,8 @@ func (s *TaskScreen) Update(sh *core.Shared, msg tea.Msg) (core.Screen, core.Act
 		// context and wait for its terminating event (handled above) to unwind it.
 		if !s.done && !s.aborting && core.MatchKey(k, core.Keys.Back) {
 			s.aborting = true
-			if s.cancel != nil {
-				s.cancel()
+			if s.activeRun != nil {
+				s.activeRun.cancel()
 			}
 			return s, core.SetStatusAndLog("aborting…")
 		}
@@ -162,15 +183,16 @@ func (s *TaskScreen) SetSize(sh *core.Shared, width, bodyHeight int) {}
 
 // startTask runs the task in the background, piping report lines through the screen's own
 // events channel (so concurrent tasks never mix streams), and returns the spinner tick
-// plus the first wait. Every worker send is non-blocking: a stack reset can drop the
-// screen without cancelling ctx, leaving nothing to drain the channel.
-func startTask(ctx context.Context, sh *core.Shared, events chan core.TaskEvent, run RunFunc) tea.Cmd {
+// plus the first wait. Progress never blocks a worker if its screen is removed.
+func startTask(lifetime *screenRun, sh *core.Shared, events chan core.TaskEvent, run RunFunc) tea.Cmd {
+	ctx := lifetime.ctx
 	go func() {
 		report := func(format string, args ...any) {
-			// Non-blocking: drop a progress line rather than block the worker on a full buffer.
+			// Non-blocking: drop a progress line rather than block the worker on a full buffer
+			// or a removed screen. Lines after an esc abort still go out: the screen stays on
+			// its log to show how the run unwound.
 			select {
 			case events <- core.TaskEvent{Line: fmt.Sprintf(format, args...)}:
-			case <-ctx.Done():
 			default:
 			}
 		}
@@ -197,9 +219,16 @@ func startTask(ctx context.Context, sh *core.Shared, events chan core.TaskEvent,
 			// The run returned without its terminating event; nothing to forward.
 		}
 	}()
-	return tea.Batch(sh.Spinner.Tick, waitForEvent(events))
+	return tea.Batch(sh.Spinner.Tick, waitForEvent(lifetime, events))
 }
 
-func waitForEvent(events chan core.TaskEvent) tea.Cmd {
-	return func() tea.Msg { return <-events }
+func waitForEvent(lifetime *screenRun, events chan core.TaskEvent) tea.Cmd {
+	return func() tea.Msg {
+		select {
+		case <-lifetime.disposed:
+			return nil
+		case ev := <-events:
+			return screenResult{run: lifetime, msg: ev}
+		}
+	}
 }

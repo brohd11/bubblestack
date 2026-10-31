@@ -28,6 +28,11 @@ type Screen interface {
 	SetSize(s *Shared, width, bodyHeight int)
 }
 
+// DisposableScreen releases work owned by a screen that the router permanently removes.
+// Dispose must be idempotent. Pushing a screen above it or caching an inactive tab root
+// does not dispose it. Hosts embedding screens manage their children's lifetimes.
+type DisposableScreen interface{ Dispose() }
+
 // Optional behaviors the router type-asserts for, so a screen only opts in when
 // relevant rather than every screen carrying a stub.
 

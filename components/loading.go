@@ -19,12 +19,14 @@ type LoadingScreen struct {
 	Crumb      string // optional breadcrumb segment; defaults to Title
 	CrumbShort string // optional short breadcrumb segment; defaults to Crumb/Title
 	Label      string
-	Run        func(ctx context.Context) tea.Cmd       // builds the fetch command, run on Init
-	OnResult   func(*core.Shared, tea.Msg) core.Action // caller's result handler; the zero Action ⇒ ignore msg
-	cancel     context.CancelFunc
+	Run        func(ctx context.Context) tea.Cmd       // builds a single-result fetch command, run on Init
+	OnResult   func(*core.Shared, tea.Msg) core.Action // gets Run's one result; a zero Action leaves the screen until esc
+	activeRun  *screenRun
+	done       bool
 }
 
 var _ core.Crumber = (*LoadingScreen)(nil)
+var _ core.DisposableScreen = (*LoadingScreen)(nil)
 
 func NewLoadingScreen(Title, Label string, Run func(context.Context) tea.Cmd, OnResult func(*core.Shared, tea.Msg) core.Action) *LoadingScreen {
 	return &LoadingScreen{Crumb: "Loading", Title: Title, Label: Label, Run: Run, OnResult: OnResult}
@@ -37,23 +39,30 @@ func (s *LoadingScreen) CrumbLabel(short bool) string {
 }
 
 func (s *LoadingScreen) Init(sh *core.Shared) tea.Cmd {
-	ctx, cancel := context.WithCancel(context.Background())
-	s.cancel = cancel
-	return tea.Batch(sh.Spinner.Tick, s.Run(ctx))
+	s.Dispose()
+	s.activeRun = newScreenRun()
+	s.done = false
+	return tea.Batch(sh.Spinner.Tick, s.activeRun.command(s.Run(s.activeRun.ctx)))
 }
+
+// Dispose cancels the fetch and invalidates results already in the tea queue.
+func (s *LoadingScreen) Dispose() { s.activeRun.dispose() }
 
 func (s *LoadingScreen) Update(sh *core.Shared, msg tea.Msg) (core.Screen, core.Action) {
 	if k, ok := msg.(tea.KeyPressMsg); ok {
-		// esc cancels the fetch and pops; its late result is ignored by the screen below.
+		// esc invalidates the fetch even when its result is already queued.
 		if core.MatchKey(k.String(), core.Keys.Back) {
-			if s.cancel != nil {
-				s.cancel()
-			}
+			s.Dispose()
 			return s, core.Seq(core.SetStatus("cancelled"), core.Pop())
 		}
 		return s, core.Action{}
 	}
-	return s, s.OnResult(sh, msg)
+	if result, ok := msg.(screenResult); ok && result.run == s.activeRun && s.activeRun.live() && !s.done {
+		s.done = true
+		s.activeRun.cancel()
+		return s, s.OnResult(sh, result.msg)
+	}
+	return s, core.Action{}
 }
 
 func (s *LoadingScreen) View(sh *core.Shared) string {

@@ -1,6 +1,7 @@
 package components
 
 import (
+	"context"
 	"reflect"
 	"testing"
 
@@ -13,16 +14,20 @@ import (
 type fetchResult struct{ ok bool }
 
 func TestLoadingEscCancelsAndPops(t *testing.T) {
-	cancelled := false
+	var ctx context.Context
 	s := &LoadingScreen{
-		Title:    "Fetching",
+		Title: "Fetching",
+		Run: func(parent context.Context) tea.Cmd {
+			ctx = parent
+			return nil
+		},
 		OnResult: func(*core.Shared, tea.Msg) core.Action { return core.Action{} },
 	}
-	// Init normally installs the cancel; set it directly since we drive Update alone.
-	s.cancel = func() { cancelled = true }
+	sh := core.NewShared(nil)
+	s.Init(sh)
 
-	_, act := s.Update(core.NewShared(nil), keyMsg("esc"))
-	if !cancelled {
+	_, act := s.Update(sh, keyMsg("esc"))
+	if ctx.Err() == nil {
 		t.Error("esc should cancel the in-flight fetch")
 	}
 	if !reflect.DeepEqual(act, core.Seq(core.SetStatus("cancelled"), core.Pop())) {
@@ -40,11 +45,16 @@ func TestLoadingNonBackKeyIsInert(t *testing.T) {
 
 func TestLoadingResultRoutesToOnResult(t *testing.T) {
 	var got tea.Msg
-	s := &LoadingScreen{OnResult: func(_ *core.Shared, msg tea.Msg) core.Action {
+	s := &LoadingScreen{Run: func(context.Context) tea.Cmd {
+		return func() tea.Msg { return fetchResult{ok: true} }
+	}, OnResult: func(_ *core.Shared, msg tea.Msg) core.Action {
 		got = msg
 		return core.Pop()
 	}}
-	_, act := s.Update(core.NewShared(nil), fetchResult{ok: true})
+	sh := core.NewShared(nil)
+	t.Cleanup(s.Dispose)
+	msg := commandResult(t, asyncWork(t, s.Init(sh)))
+	_, act := s.Update(sh, msg)
 	if got != (fetchResult{ok: true}) {
 		t.Errorf("a non-key message should be forwarded to OnResult, got %v", got)
 	}

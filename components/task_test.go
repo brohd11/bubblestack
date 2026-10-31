@@ -2,6 +2,7 @@ package components
 
 import (
 	"context"
+	"fmt"
 	"reflect"
 	"testing"
 
@@ -10,14 +11,25 @@ import (
 	tea "charm.land/bubbletea/v2"
 )
 
-// The task tests drive Update directly with TaskEvents and keys, skipping Init so no
-// goroutine/events channel is involved — the abort/done/dismiss branching is pure.
+// Branch tests queue events on the current run and use its real wait command, so they
+// preserve the ownership envelope instead of injecting unscoped TaskEvents into Update.
 
 func noopRun(context.Context, *core.Shared, func(string, ...any), chan<- core.TaskEvent) {}
 
+func taskMessage(t *testing.T, s *TaskScreen, sh *core.Shared, ev core.TaskEvent) tea.Msg {
+	t.Helper()
+	if s.activeRun == nil {
+		s.Init(sh)
+		t.Cleanup(s.Dispose)
+	}
+	s.events <- ev
+	return commandResult(t, waitForEvent(s.activeRun, s.events))
+}
+
 func TestTaskProgressEventReArms(t *testing.T) {
 	s := NewTask("install", noopRun, func(*core.Shared, core.TaskEvent) core.Action { return core.Action{} })
-	_, act := s.Update(core.NewShared(nil), core.TaskEvent{Line: "downloading"})
+	sh := core.NewShared(nil)
+	_, act := s.Update(sh, taskMessage(t, s, sh, core.TaskEvent{Line: "downloading"}))
 	if act.Cmd == nil {
 		t.Error("a non-terminating event should re-arm the wait (Async cmd)")
 	}
@@ -29,7 +41,8 @@ func TestTaskDoneRunsOnDone(t *testing.T) {
 		ran = true
 		return core.ShowTab("Project")
 	})
-	_, act := s.Update(core.NewShared(nil), core.TaskEvent{Done: true})
+	sh := core.NewShared(nil)
+	_, act := s.Update(sh, taskMessage(t, s, sh, core.TaskEvent{Done: true}))
 	if !ran {
 		t.Fatal("a terminating event should run onDone")
 	}
@@ -42,6 +55,8 @@ func TestTaskAbortSkipsOnDone(t *testing.T) {
 	ranOnDone := false
 	s := NewTask("install", noopRun, func(*core.Shared, core.TaskEvent) core.Action { ranOnDone = true; return core.Action{} })
 	sh := core.NewShared(nil)
+	s.Init(sh)
+	t.Cleanup(s.Dispose)
 
 	// esc while running requests an abort.
 	_, act := s.Update(sh, keyMsg("esc"))
@@ -51,7 +66,7 @@ func TestTaskAbortSkipsOnDone(t *testing.T) {
 
 	// The run then unwinds with its terminating event: stay on the log as "aborted",
 	// and do NOT run onDone's success navigation.
-	_, act = s.Update(sh, core.TaskEvent{Done: true})
+	_, act = s.Update(sh, taskMessage(t, s, sh, core.TaskEvent{Done: true}))
 	if !reflect.DeepEqual(act, core.SetStatusAndLog("aborted")) {
 		t.Fatalf("an aborted run should report aborted, got %+v", act)
 	}
@@ -74,7 +89,7 @@ func TestStayTaskLingersThenDismisses(t *testing.T) {
 	sh := core.NewShared(nil)
 
 	// Finishing keeps the screen (act is non-navigational); it lingers on its log.
-	s.Update(sh, core.TaskEvent{Done: true})
+	s.Update(sh, taskMessage(t, s, sh, core.TaskEvent{Done: true}))
 	// enter (Select) then dismisses via onDismiss.
 	_, act := s.Update(sh, keyMsg("enter"))
 	if !dismissed || !reflect.DeepEqual(act, core.Pop()) {
@@ -97,7 +112,7 @@ func TestStayTaskClickDismisses(t *testing.T) {
 	}
 
 	// Finished: a click dismisses, same as esc/enter.
-	s.Update(sh, core.TaskEvent{Done: true})
+	s.Update(sh, taskMessage(t, s, sh, core.TaskEvent{Done: true}))
 	_, act = s.Update(sh, click)
 	if !dismissed || !reflect.DeepEqual(act, core.Pop()) {
 		t.Errorf("a click should dismiss a finished stay-task, got dismissed=%v act=%+v", dismissed, act)
@@ -112,26 +127,61 @@ func TestTaskViewLabels(t *testing.T) {
 	if !containsAll(s.View(sh), "archiving") {
 		t.Errorf("a running stay-task should show its label, got %q", s.View(sh))
 	}
-	s.Update(sh, core.TaskEvent{Done: true})
+	s.Update(sh, taskMessage(t, s, sh, core.TaskEvent{Done: true}))
 	if !containsAll(s.View(sh), "archived") {
 		t.Errorf("a finished stay-task should show its doneLabel, got %q", s.View(sh))
 	}
 }
 
 func TestTaskInitStreamsOnOwnChannel(t *testing.T) {
-	// Init spawns the run and hands it the screen's own events channel — the stream
-	// no longer passes through Shared, so two tasks can't retarget each other.
+	// Progress and completion both retain their run identity through the command queue.
 	run := func(ctx context.Context, sh *core.Shared, report func(string, ...any), done chan<- core.TaskEvent) {
 		report("working")
 		done <- core.TaskEvent{Done: true}
 	}
 	s := NewTask("install", run, func(*core.Shared, core.TaskEvent) core.Action { return core.Action{} })
-	s.Init(core.NewShared(nil)) // the returned cmd (spinner tick + wait) isn't run here
-
-	if ev := <-s.events; ev.Line != "working" {
-		t.Errorf("first event = %+v, want the report line", ev)
+	sh := core.NewShared(nil)
+	t.Cleanup(s.Dispose)
+	first := commandResult(t, asyncWork(t, s.Init(sh))).(screenResult)
+	if first.run != s.activeRun || first.msg.(core.TaskEvent).Line != "working" {
+		t.Fatalf("first event = %+v, want owned report line", first)
 	}
-	if ev := <-s.events; !ev.Done {
-		t.Errorf("second event = %+v, want the terminating event", ev)
+	_, act := s.Update(sh, first)
+	last := commandResult(t, act.Cmd).(screenResult)
+	if last.run != s.activeRun || !last.msg.(core.TaskEvent).Done {
+		t.Fatalf("last event = %+v, want owned terminating event", last)
+	}
+}
+
+func TestTaskAbortKeepsUnwindLines(t *testing.T) {
+	// After esc the screen stays on its log, so lines the run reports while unwinding
+	// must all reach it.
+	pane := NewLogPane()
+	sh := core.NewShared(nil)
+	sh.Chrome = &core.Chrome{Output: pane}
+	var want []string
+	for i := range 10 {
+		want = append(want, fmt.Sprintf("unwinding %d", i))
+	}
+	s := NewTask("task", func(ctx context.Context, _ *core.Shared, report func(string, ...any), done chan<- core.TaskEvent) {
+		<-ctx.Done()
+		for _, line := range want {
+			report("%s", line)
+		}
+		done <- core.TaskEvent{Done: true}
+	}, func(*core.Shared, core.TaskEvent) core.Action { return core.Action{} })
+	cmd := asyncWork(t, s.Init(sh))
+	t.Cleanup(s.Dispose)
+	s.Update(sh, keyMsg("esc"))
+	for !s.done {
+		if cmd == nil {
+			t.Fatal("wait was not re-armed before completion")
+		}
+		var act core.Action
+		_, act = s.Update(sh, commandResult(t, cmd))
+		cmd = act.Cmd
+	}
+	if !reflect.DeepEqual(pane.logs, want) {
+		t.Fatalf("unwind lines = %q, want %q", pane.logs, want)
 	}
 }

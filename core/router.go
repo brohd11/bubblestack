@@ -149,11 +149,39 @@ func (r Router) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 
 	s, act := r.Top().Update(r.sh, msg)
-	r.stack[len(r.stack)-1] = s
+	r.replaceTop(s)
 	r.apply(act, &cmds)
 	// Re-lay-out after every message rather than tracking what changed content height.
 	r.resize()
 	return r, tea.Batch(cmds...)
+}
+
+func disposeScreen(s Screen) {
+	if d, ok := s.(DisposableScreen); ok {
+		d.Dispose()
+	}
+}
+
+// trimStack removes screens from the top down, retaining the root and its cache.
+func (r *Router) trimStack(depth int) {
+	depth = max(depth, 1)
+	for len(r.stack) > depth {
+		i := len(r.stack) - 1
+		disposeScreen(r.stack[i])
+		r.stack[i] = nil
+		r.stack = r.stack[:i]
+	}
+}
+
+func (r *Router) replaceTop(s Screen) {
+	i := len(r.stack) - 1
+	if r.stack[i] != s {
+		disposeScreen(r.stack[i])
+		r.stack[i] = s
+	}
+	if i == 0 {
+		r.roots[r.active] = s
+	}
 }
 
 // settle applies act, re-lays-out, and returns the batched async cmds.
@@ -201,26 +229,26 @@ func (r *Router) applyCtrl(m tea.Msg, cmds *[]tea.Cmd) (follows []tea.Msg) {
 		push(m.s.Init(r.sh))
 
 	case replaceMsg:
-		r.stack[len(r.stack)-1] = m.s
+		r.replaceTop(m.s)
 		push(m.s.Init(r.sh))
 
 	case popMsg:
-		for i := 0; i < m.n && len(r.stack) > 1; i++ {
-			r.stack = r.stack[:len(r.stack)-1]
+		if m.n > 0 {
+			r.trimStack(len(r.stack) - m.n)
 		}
 
 	case popToMsg:
 		// Always leave the current screen, then stop at the first screen that opts
 		// into PopStopper (a command hub), or the root.
 		for len(r.stack) > 1 {
-			r.stack = r.stack[:len(r.stack)-1]
+			r.trimStack(len(r.stack) - 1)
 			if s, ok := r.Top().(PopStopper); ok && s.PopStop() {
 				break
 			}
 		}
 
 	case resetToRootMsg:
-		r.stack = r.stack[:1]
+		r.trimStack(1)
 
 	case seqMsg:
 		// Unpack each grouped Action: hand its control message back to resolveCtrl's
@@ -237,6 +265,7 @@ func (r *Router) applyCtrl(m tea.Msg, cmds *[]tea.Cmd) (follows []tea.Msg) {
 		// addresses tabs only by the title it already renders — no separate identity.
 		for i := range r.tabs {
 			if r.tabs[i].Title == m.title {
+				r.trimStack(1)
 				r.active = i
 				r.stack = []Screen{r.roots[i]}
 				break
@@ -268,7 +297,11 @@ func (r *Router) applyCtrl(m tea.Msg, cmds *[]tea.Cmd) (follows []tea.Msg) {
 		// Rebuild every tab root so it re-bakes its styles from the new palette (App.Receive →
 		// RefreshRoots). Deeper screens are rebuilt when reopened.
 		for i := range r.roots {
-			r.roots[i] = r.tabs[i].New(r.sh)
+			next := r.tabs[i].New(r.sh)
+			if r.roots[i] != next {
+				disposeScreen(r.roots[i])
+				r.roots[i] = next
+			}
 		}
 		r.stack[0] = r.roots[r.active]
 

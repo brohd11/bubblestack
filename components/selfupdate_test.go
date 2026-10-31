@@ -11,9 +11,16 @@ import (
 	tea "charm.land/bubbletea/v2"
 )
 
-// The self-update tests drive the loading screen's Update directly with fake check
-// results, skipping Init so no fetch goroutine is involved — the error/up-to-date/
-// available branching in onResult is pure. The hooks are fakes; no network.
+// Checks run through the loading screen's real command/result path with fake hooks.
+
+func selfUpdateResult(t *testing.T, s *LoadingScreen) core.Action {
+	t.Helper()
+	sh := core.NewShared(nil)
+	t.Cleanup(s.Dispose)
+	msg := commandResult(t, asyncWork(t, s.Init(sh)))
+	_, act := s.Update(sh, msg)
+	return act
+}
 
 func fakeHooks(info SelfUpdateInfo, err error) SelfUpdateHooks {
 	return SelfUpdateHooks{
@@ -25,7 +32,7 @@ func fakeHooks(info SelfUpdateInfo, err error) SelfUpdateHooks {
 
 func TestSelfUpdateLoadingCheckError(t *testing.T) {
 	s := NewSelfUpdateLoading(fakeHooks(SelfUpdateInfo{}, errors.New("boom")))
-	_, act := s.Update(core.NewShared(nil), selfUpdateInfoMsg{err: errors.New("boom")})
+	act := selfUpdateResult(t, s)
 	want := core.Seq(core.SetStatusAndLog("update check failed: boom"), core.Pop())
 	if !reflect.DeepEqual(act, want) {
 		t.Errorf("a failed check should report and pop, got %+v", act)
@@ -34,7 +41,7 @@ func TestSelfUpdateLoadingCheckError(t *testing.T) {
 
 func TestSelfUpdateLoadingUpToDate(t *testing.T) {
 	s := NewSelfUpdateLoading(fakeHooks(SelfUpdateInfo{Current: "v1.0.0", LatestTag: "v1.0.0"}, nil))
-	_, act := s.Update(core.NewShared(nil), selfUpdateInfoMsg{info: SelfUpdateInfo{Available: false}})
+	act := selfUpdateResult(t, s)
 	want := core.Seq(core.SetStatus("testapp is up to date"), core.Pop())
 	if !reflect.DeepEqual(act, want) {
 		t.Errorf("no available update should report up to date and pop, got %+v", act)
@@ -44,7 +51,7 @@ func TestSelfUpdateLoadingUpToDate(t *testing.T) {
 func TestSelfUpdateLoadingAvailableOpensConfirm(t *testing.T) {
 	info := SelfUpdateInfo{Current: "v1.0.0", LatestTag: "v1.1.0", Available: true}
 	s := NewSelfUpdateLoading(fakeHooks(info, nil))
-	_, act := s.Update(core.NewShared(nil), selfUpdateInfoMsg{info: info})
+	act := selfUpdateResult(t, s)
 	// The result is a Replace onto the confirm; the confirm screen itself is
 	// unexported inside core's replaceMsg, so assert the navigation type.
 	if got := reflect.TypeOf(act.Msg).String(); got != "core.replaceMsg" {
