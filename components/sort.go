@@ -81,12 +81,22 @@ func SelectByTitle(l *list.Model, title string) {
 // it.
 func CycleSort(l *list.Model, mode *SortMode, modes []SortMode, base string, items func(SortMode) []list.Item) {
 	sel := SelectedTitle(l)
+	key := itemKey(l.SelectedItem())
 	*mode = NextSort(*mode, modes)
 	// SetListItems, not l.SetItems: the latter drops the filter's recompute cmd, which
 	// leaves a filtered list rendering empty after a re-sort.
 	SetListItems(l, items(*mode))
-	SelectByTitle(l, sel)
+	if key == "" {
+		SelectByTitle(l, sel)
+	}
 	l.Title = SortTitle(base, *mode)
+}
+
+func itemKey(it list.Item) string {
+	if k, ok := it.(interface{ ItemKey() string }); ok {
+		return k.ItemKey()
+	}
+	return ""
 }
 
 func itemTitle(it list.Item) string {

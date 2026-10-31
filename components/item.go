@@ -13,6 +13,8 @@ import (
 // inert row; Keys handles per-row keys. Pending draws the title muted, even under the
 // cursor, for a row whose state is being re-read (see Refresh).
 type Item struct {
+	// Key is an optional stable identity, independent of the displayed title.
+	Key                string
 	Name, Desc, Filter string
 	Pending            bool
 	Pick               func(*core.Shared) core.Action // sync control msg and/or async cmd
@@ -41,6 +43,7 @@ func (i CompactItem) TitleColor() color.Color { return pendingColor(i.Pending) }
 func (i CompactItem) KeepColor() bool         { return i.Pending }
 
 func (i Item) Title() string       { return i.Name }
+func (i Item) ItemKey() string     { return i.Key }
 func (i Item) Description() string { return i.Desc }
 func (i Item) FilterValue() string {
 	if i.Filter != "" {

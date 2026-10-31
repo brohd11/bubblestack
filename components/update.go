@@ -250,18 +250,28 @@ func listItemRow(l *list.Model, idx, itemRows int) (int, bool) {
 // list.Model.SetItems. bubbles' SetItems clears the filtered set immediately and
 // recomputes it in the returned cmd, which callers drop, so a filtered list renders empty
 // (and the next accept key wipes the query). This re-runs the filter synchronously, so
-// no caller can forget the cmd.
+// no caller can forget the cmd. Rows implementing ItemKey with a nonempty key keep
+// their selection across title/order changes; a disappearing key clamps the old index.
 func SetListItems(l *list.Model, items []list.Item) {
+	key, index := itemKey(l.SelectedItem()), l.Index()
 	state, query := l.FilterState(), l.FilterValue()
 	l.SetItems(items)
-	if state == list.Unfiltered || query == "" {
-		return
+	if state != list.Unfiltered && query != "" {
+		// Recompute once against the new rows, then restore typing if needed.
+		l.SetFilterText(query)
+		if state == list.Filtering {
+			l.SetFilterState(list.Filtering)
+		}
 	}
-	// Recomputes the matches against the new rows and lands in FilterApplied.
-	l.SetFilterText(query)
-	if state == list.Filtering {
-		// Back to typing, with the matches just computed left in place.
-		l.SetFilterState(list.Filtering)
+	if key != "" {
+		visible := l.VisibleItems()
+		for i, row := range visible {
+			if itemKey(row) == key {
+				l.Select(i)
+				return
+			}
+		}
+		l.Select(max(0, min(index, len(visible)-1)))
 	}
 }
 
