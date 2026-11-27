@@ -40,17 +40,31 @@ type TreePanelOpts struct {
 	Selection core.SelectionOpts
 	// Scroll swaps pagination for a scrolling view and scrollbar (see ListPanelOpts.Scroll).
 	Scroll bool
+	// Folds shares fold state the host keeps across panel rebuilds (a tab root reinstanced
+	// on a theme change). nil gives the panel its own.
+	Folds *TreeFolds
+}
+
+// TreeFolds is a tree's fold state by node ID. A host that keeps one across panel
+// rebuilds keeps the user's folds; the first sighting of an ID takes its node's Collapsed.
+type TreeFolds struct {
+	collapsed map[string]bool
+	seen      map[string]bool
+}
+
+// NewTreeFolds returns empty fold state.
+func NewTreeFolds() *TreeFolds {
+	return &TreeFolds{collapsed: make(map[string]bool), seen: make(map[string]bool)}
 }
 
 // TreePanel is a compact, filterable tree panel. Filtering shows every node so collapsed
 // ones are searchable, and the folds come back when the filter clears.
 type TreePanel struct {
-	panel       *CompactListPanel
-	opts        TreePanelOpts
-	nodes       []TreeNode
-	collapsed   map[string]bool
-	initialized map[string]bool
-	parents     map[string]string
+	panel   *CompactListPanel
+	opts    TreePanelOpts
+	nodes   []TreeNode
+	folds   *TreeFolds
+	parents map[string]string
 }
 
 var _ Panel = (*TreePanel)(nil)
@@ -64,10 +78,11 @@ var _ FocusNotifier = (*TreePanel)(nil)
 // NewTreePanel builds an expanded-by-default tree. Nodes with the same stable ID retain
 // their fold state when SetNodes replaces the data.
 func NewTreePanel(nodes []TreeNode, title string, opts TreePanelOpts) *TreePanel {
-	p := &TreePanel{
-		opts: opts, collapsed: make(map[string]bool), initialized: make(map[string]bool),
-		parents: make(map[string]string),
+	folds := opts.Folds
+	if folds == nil {
+		folds = NewTreeFolds()
 	}
+	p := &TreePanel{opts: opts, folds: folds, parents: make(map[string]string)}
 	p.panel = NewCompactListPanel(nil, title, ListPanelOpts{
 		Border:    opts.Border,
 		Frame:     opts.Frame,
@@ -152,9 +167,9 @@ func (p *TreePanel) indexNodes(nodes []TreeNode, parent, path string) {
 			nodes[i].ID = id
 		}
 		p.parents[id] = parent
-		if !p.initialized[id] {
-			p.initialized[id] = true
-			p.collapsed[id] = nodes[i].Collapsed
+		if !p.folds.seen[id] {
+			p.folds.seen[id] = true
+			p.folds.collapsed[id] = nodes[i].Collapsed
 		}
 		p.indexNodes(nodes[i].Children, id, id)
 	}
@@ -165,7 +180,7 @@ func (p *TreePanel) rows(all bool) []list.Item {
 	var walk func([]TreeNode, string, int)
 	walk = func(nodes []TreeNode, parent string, depth int) {
 		for _, node := range nodes {
-			collapsed := p.collapsed[node.ID]
+			collapsed := p.folds.collapsed[node.ID]
 			rows = append(rows, treeRow{
 				id: node.ID, parent: parent, node: node, depth: depth,
 				branch: len(node.Children) > 0, collapsed: collapsed,
@@ -208,7 +223,7 @@ func (p *TreePanel) selectRow(sh *core.Shared, item list.Item) core.Action {
 	}
 	if row.branch && p.opts.ToggleBranchesOnSelect {
 		if !p.filtering() {
-			p.collapsed[row.id] = !p.collapsed[row.id]
+			p.folds.collapsed[row.id] = !p.folds.collapsed[row.id]
 			p.rebuild(false, row.id)
 		}
 		return core.Action{}
@@ -240,7 +255,7 @@ func (p *TreePanel) keyRow(sh *core.Shared, k string, item list.Item) (core.Acti
 		switch {
 		case core.MatchKey(k, core.Keys.Toggle):
 			if row.branch {
-				p.collapsed[row.id] = !p.collapsed[row.id]
+				p.folds.collapsed[row.id] = !p.folds.collapsed[row.id]
 				p.rebuild(false, row.id)
 			}
 			return core.Action{}, true
@@ -249,7 +264,7 @@ func (p *TreePanel) keyRow(sh *core.Shared, k string, item list.Item) (core.Acti
 				return core.Action{}, true
 			}
 			if row.collapsed {
-				p.collapsed[row.id] = false
+				p.folds.collapsed[row.id] = false
 				p.rebuild(false, row.id)
 			} else if len(row.node.Children) > 0 {
 				p.Select(row.node.Children[0].ID)
@@ -257,7 +272,7 @@ func (p *TreePanel) keyRow(sh *core.Shared, k string, item list.Item) (core.Acti
 			return core.Action{}, true
 		case core.MatchKey(k, core.Keys.Left):
 			if row.branch && !row.collapsed {
-				p.collapsed[row.id] = true
+				p.folds.collapsed[row.id] = true
 				p.rebuild(false, row.id)
 			} else if row.parent != "" {
 				p.Select(row.parent)
