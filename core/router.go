@@ -305,6 +305,13 @@ func (r *Router) applyCtrl(m tea.Msg, cmds *[]tea.Cmd) (follows []tea.Msg) {
 		}
 		r.stack[0] = r.roots[r.active]
 
+	case rebuildRootMsg:
+		if next := r.tabs[r.active].New(r.sh); next != r.roots[r.active] {
+			disposeScreen(r.roots[r.active])
+			r.roots[r.active] = next
+		}
+		r.stack[0] = r.roots[r.active]
+
 	case statusSetMsg:
 		if m.str != "" { // empty messages don't print, so don't start timer
 			r.sh.WriteStatus(m.str, m.wrLog, m.forceShow)

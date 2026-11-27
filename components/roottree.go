@@ -19,6 +19,9 @@ type RootTreeOpts struct {
 	// OnKey handles row keys after built-in folding and before the item's own keys.
 	OnKey   func(*core.Shared, string, TreeNode) (core.Action, bool)
 	Refresh func(*core.Shared, any) ([]TreeNode, bool)
+	// Receive handles any broadcast after Refresh, for roots that repaint themselves
+	// (async row updates), as RootListOpts.Receive.
+	Receive func(*core.Shared, any) core.Action
 	Init    func(*core.Shared) tea.Cmd
 }
 
@@ -30,6 +33,7 @@ type RootTreeScreen struct {
 	crumb      string
 	crumbShort string
 	refresh    func(*core.Shared, any) ([]TreeNode, bool)
+	receive    func(*core.Shared, any) core.Action
 	init       func(*core.Shared) tea.Cmd
 	embedded   bool
 }
@@ -61,7 +65,7 @@ func NewRootTree(nodes []TreeNode, opts RootTreeOpts) *RootTreeScreen {
 	}
 	return &RootTreeScreen{
 		tree: tree, crumb: opts.Crumb, crumbShort: opts.CrumbShort,
-		refresh: opts.Refresh, init: opts.Init,
+		refresh: opts.Refresh, receive: opts.Receive, init: opts.Init,
 	}
 }
 
@@ -106,12 +110,15 @@ func (s *RootTreeScreen) SetSize(_ *core.Shared, width, bodyHeight int) {
 	s.tree.SetSize(width, bodyHeight)
 }
 
-// Receive rebuilds the nodes on broadcasts the Refresh hook claims.
+// Receive rebuilds the nodes on broadcasts the Refresh hook claims, then runs Receive.
 func (s *RootTreeScreen) Receive(sh *core.Shared, payload any) core.Action {
 	if s.refresh != nil {
 		if nodes, ok := s.refresh(sh, payload); ok {
 			s.tree.SetNodes(nodes)
 		}
+	}
+	if s.receive != nil {
+		return s.receive(sh, payload)
 	}
 	return core.Action{}
 }

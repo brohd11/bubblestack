@@ -12,6 +12,7 @@ type (
 	showTabMsg      struct{ title string }  // make the tab with this title active, at its root
 	seqMsg          struct{ acts []Action } // a sequence of Actions applied in order
 	refreshRootsMsg struct{}                // rebuild every cached tab root from its constructor
+	rebuildRootMsg  struct{}                // rebuild the active tab's root from its constructor
 )
 
 func (pushMsg) isCtrl()         {}
@@ -22,6 +23,7 @@ func (resetToRootMsg) isCtrl()  {}
 func (showTabMsg) isCtrl()      {}
 func (seqMsg) isCtrl()          {}
 func (refreshRootsMsg) isCtrl() {}
+func (rebuildRootMsg) isCtrl()  {}
 
 // Nav constructors return an Action with only the control lane set.
 
@@ -46,6 +48,11 @@ func PropagateAll(payload any) Action { return Action{Msg: propagateMsg{payload}
 // RefreshRoots rebuilds every cached tab root so it re-bakes its styles, the App's
 // answer to a theme change.
 func RefreshRoots() Action { return Action{Msg: refreshRootsMsg{}} }
+
+// RebuildRoot rebuilds only the active tab's root from its constructor, for a root whose
+// shape follows app state (a view toggle), leaving the other tabs as they are. Screens
+// pushed above it stay; like RefreshRoots, the new root's Init does not run.
+func RebuildRoot() Action { return Action{Msg: rebuildRootMsg{}} }
 
 // ShowTab activates the tab titled title, unwound to its root; a no-op if none matches.
 func ShowTab(title string) Action { return Action{Msg: showTabMsg{title}} }
